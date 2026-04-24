@@ -1,27 +1,55 @@
-# Orthodontic Patient Tracker — Product Requirements Document
+# Orthodontic Patient Tracker — PRD (v1.1)
 
 ## Overview
-A fully offline, privacy-first React Native (Expo Router) mobile app for orthodontists to track patient records, clinical details, photos, review appointments and audit edits. All data is stored locally on the device using AsyncStorage — no backend or internet connection is required.
+Fully offline React Native (Expo Router) mobile app for orthodontists. Local-first — no backend. All data is stored on-device via AsyncStorage + FileSystem.
 
-## Key Features Implemented (v1.0.0)
-- **Home**: Patient Tracker hero, autocomplete-suggestion search, scrollable patient list with avatars & "last visit" meta, Import/Export + About quick cards, Add Patient FAB, empty state with clinical hero image.
-- **Add Patient**: Form with name, phone, address, clinic, chief complaint, treatment plan, start date (native date picker), notes and multiple photos via gallery or camera. Confirm-before-discard when leaving with unsaved data. Photos stored as base64 data URIs.
-- **Patient Profile**: Sectioned view for Personal, Clinical, Initial Photos, Review Timeline, Edit History. Export-full-profile-as-PDF button (generates HTML → PDF with photos via expo-print → share via expo-sharing). Edit & delete actions in header.
-- **Edit Patient**: Pre-filled form, diff detection, automatic edit-history entries (field, old→new, timestamp). Confirm-before-discard.
-- **Add Review Appointment**: Date + work done + notes + additional photos. Confirm-before-discard. Appended to patient's review list.
-- **Import / Export**: Export all patient records as a single JSON backup (shareable). Import from a JSON file with destructive-replace confirmation.
-- **About**: Hero image, credits to **Emergent** and **Dr. Sukrit**, privacy statement, version, link to emergent.sh.
-- **Offline**: No network calls; no backend.
+## What changed in v1.1 (post-user-test bug fix)
+Root causes addressed:
+1. **Typing reset** — removed inline `Field` component (was remounting TextInput on every keystroke). Inputs are now stable, each with its own `useState`.
+2. **Data loss / overwrite** — introduced a **Zustand store** with a safe-merge write pattern: every mutation re-reads disk, mutates the latest list, writes back. No more racey "set whole list from stale state".
+3. **7+ photo crashes** — photos no longer stored as base64 in AsyncStorage. Saved as **compressed JPEG files** (max 1280 px wide, q=0.6) under `FileSystem.documentDirectory/patient-photos/`. Only **file paths** are stored in AsyncStorage, keeping the JSON tiny.
+4. **11+ photos saving fails** — same fix removes the ~2 MB AsyncStorage limit. Enforced a **`MAX_PHOTOS_PER_PATIENT = 20`** and **`MAX_PHOTOS_PER_REVIEW = 15`** ceiling in UI.
+5. **No persistence / merge logic** — Zustand store's `addPatient`, `updatePatient`, `addReview`, `deletePatientById`, `replaceAll` all go through the safe-merge helper.
+6. **Tightly coupled state** — single source of truth via Zustand; screens subscribe with selectors. 
+7. **Unique IDs** — `Date.now()-<random36>` (timestamp based, monotonic).
+8. **PDF** — clinic-ready layout, filename = `<name-slug>-<address-slug>.pdf`, reads every stored photo file into base64 data URI for inline embedding.
+9. **Image compression** — via **expo-image-manipulator** (resize 1280w + 0.6 q JPEG) before saving to disk.
 
-## Tech Stack
-- Expo SDK 54 · Expo Router 6 · React Native 0.81
-- AsyncStorage for local persistence
-- expo-image-picker (gallery + camera), expo-print (PDF), expo-sharing, expo-file-system/legacy (read/write backups), expo-document-picker (import), @react-native-community/datetimepicker
+## File structure
+```
+/app/frontend/
+├─ app/
+│  ├─ _layout.tsx              Root Stack + store hydrate on mount
+│  ├─ index.tsx                Home (search, list, quick cards, FAB)
+│  ├─ add-patient.tsx          Form (stable inputs, path-based photos, compression)
+│  ├─ about.tsx                Credits (Emergent, Dr. Sukrit)
+│  ├─ import-export.tsx        JSON backup/restore (photos inlined as base64 in the backup)
+│  └─ patient/
+│     ├─ [id].tsx              Profile (Export PDF, delete, reviews timeline, edit log)
+│     ├─ edit/[id].tsx         Edit + automatic edit-history log
+│     └─ review/[id].tsx       Add review appointment with photos
+├─ src/
+│  ├─ types.ts                 Patient, Review, EditLog, MAX_PHOTOS_* constants
+│  ├─ storage.ts               Raw AsyncStorage read/write + newId()
+│  ├─ photos.ts                saveCompressedPhoto / deletePhoto / photoToDataUri
+│  ├─ pdf.ts                   Clinic-ready HTML → PDF export, filename from name+address
+│  └─ store.ts                 Zustand store (single source of truth)
+├─ eas.json                    EAS Build config (preview = APK, production = AAB)
+└─ app.json                    OrthoTracker · com.drsukrit.orthotracker · permissions
+```
 
-## Companion Artifact
-- `/app/MIT_APP_INVENTOR_GUIDE.md` — complete step-by-step beginner's guide to building the equivalent app in MIT App Inventor (component design, designer layout, blocks logic & textual block visualisation).
+## Checklist (v1.1)
+- ✅ Stable TextInput (no keystroke resets)
+- ✅ No overwrite — safe storage merge
+- ✅ Image compression before save
+- ✅ Max image limit enforced (20 / 15)
+- ✅ Timestamp-based unique IDs
+- ✅ Zustand-based architecture
+- ✅ PDF includes all images (read from disk paths → base64)
+- ✅ PDF filename = patient-name-address.pdf
+- ✅ Clinic-ready PDF layout
+- ✅ Path-based photo storage + orphan cleanup on delete
 
-## Next Enhancements (optional)
-- Encrypted backup with password.
-- Cloud sync (optional, opt-in).
-- Multi-device handoff via QR-based JSON transfer.
+## Companion artifacts
+- `/app/MIT_APP_INVENTOR_GUIDE.md` — MIT App Inventor textual walkthrough.
+- `/app/APK_BUILD_GUIDE.md` — Step-by-step EAS Build instructions.

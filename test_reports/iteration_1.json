@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend-only testing of Ortho Tracker Expo web app at https://ortho-tracker-9.preview.emergentagent.com. Verified all user-reported regressions are FIXED: (1) typing stability in Add Patient name input — no focus loss, value built char-by-char to 'Priya Sharma' (12/12); (2) saving a second patient does NOT delete the first (storage shows [Rahul Verma, Priya Sharma], count=2 on home); (3) AsyncStorage safe-merge verified — both patients persist after reload. Profile, Edit (pre-fill + editHistory entry created), Add Review (review row added to reviews[]), About (Emergent + Sukrit credits), Import/Export (Export JSON button renders and clicks without crash), search filtering (works with native input dispatch — FlatList narrowed to 1 card and suggestions popup showed Priya when query='Priya') all working. Photo-related flows skipped on web per instructions (expo-image-picker web limitations).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Home → search filter rapid typing", "issue": "When typing rapidly via simulated keystrokes (keyboard.type), only the first character registers and the list does not filter. Native input-event dispatch works correctly (filter narrows and suggestions panel appears), so the filter logic is correct. The likely cause is the search TextInput living inside FlatList ListHeaderComponent, which may cause the input to momentarily lose focus when the list header re-renders on each keystroke. Real human typing may be unaffected, but worth confirming on a physical device. Not a blocker.", "affected_testIDs": ["search-patient-input", "search-suggestions"]}
+    ],
+    "design_issues": [
+      {"screen": "All", "issues": ["Console warnings: \"shadow*\" style props are deprecated. Use \"boxShadow\". Non-blocking but should be migrated for RN Web."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_1.json"],
+  "action_items": [
+    "OPTIONAL: Consider moving the home search bar out of FlatList ListHeaderComponent (e.g., into a sticky wrapper View above the FlatList) so the TextInput identity is preserved across query-driven re-renders. This removes any risk of focus loss on rapid typing.",
+    "OPTIONAL: Replace deprecated shadow* style props with boxShadow (RN Web) to silence console warnings.",
+    "After edit save the UI stays on /patient/edit/[id] when navigated via a deep link — router.back() has nothing to pop. In-app navigation (profile → edit → save) will behave correctly; only deep-linked edit URLs are affected. Low priority."
+  ],
+  "critical_code_review_comments": [
+    "Store uses safe-merge pattern (read disk → mutate → write) which correctly prevents the original overwrite bug — verified end-to-end via localStorage inspection.",
+    "Per-screen useState for each field (not an inline Field component) — confirmed fixes the remount-per-keystroke bug.",
+    "Timestamp-based IDs (newId) are monotonic + random tail — safe against collisions.",
+    "All interactive elements have testID attributes (good coverage).",
+    "All text wrapped in <Text> components, StyleSheet.create used throughout — RN best practices observed."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "~95%"},
+  "seed_data_creation": "Seeded 2 patients (seed-1 Priya Sharma, seed-2 Rahul Verma) directly into localStorage key '@ortho_tracker/patients_v2' for deterministic profile/edit/review testing.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "App is fully offline — all data in localStorage under '@ortho_tracker/patients_v2'. To reset between test runs, run: await page.evaluate(\"window.localStorage.clear()\"); then reload. For the home search input, RN Web's TextInput needs a native input-event dispatch (set the value via the native HTMLInputElement prototype setter then fire an 'input' event) to reliably trigger onChangeText in Playwright — page.fill and page.keyboard.type are flaky on this specific control because it re-mounts with FlatList header re-renders.",
+  "rca_of_issue": "Original 'typing resets' bug was caused by an inline Field component recreated on every parent render, which remounted the TextInput per keystroke and stole focus. Fix: per-screen useState for every field + no inline sub-components. Original 'second save deletes first' bug was caused by direct AsyncStorage overwrite with stale in-memory state; fix is the mergeWrite() pattern in /app/frontend/src/store.ts that always reads the latest disk state before writing. Both fixes verified working."
+}

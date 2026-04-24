@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,8 +6,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import { getAllPatients, savePatients } from '../src/storage';
+import { usePatientStore } from '../src/store';
 import { Patient } from '../src/types';
+import { photoToDataUri } from '../src/photos';
 
 const C = {
   bg: '#FBFBF9',
@@ -23,33 +24,46 @@ const C = {
   warning: '#D99B5D',
 };
 
+async function inlinePhotos(uri: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const u of uri) {
+    const d = await photoToDataUri(u);
+    out.push(d || '');
+  }
+  return out.filter(Boolean);
+}
+
 export default function ImportExportScreen() {
   const router = useRouter();
-  const [count, setCount] = useState(0);
+  const patients = usePatientStore((s) => s.patients);
+  const replaceAll = usePatientStore((s) => s.replaceAll);
   const [busy, setBusy] = useState(false);
 
-  const refresh = useCallback(async () => {
-    const list = await getAllPatients();
-    setCount(list.length);
-  }, []);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  const count = patients.length;
 
   const onExport = async () => {
     setBusy(true);
     try {
-      const list = await getAllPatients();
+      // Inline photos as data URIs so backup is portable (no file paths required on restore).
+      const portablePatients: Patient[] = [];
+      for (const p of patients) {
+        const inlinedPhotos = await inlinePhotos(p.photos);
+        const inlinedReviews = [];
+        for (const r of p.reviews) {
+          inlinedReviews.push({ ...r, photos: await inlinePhotos(r.photos) });
+        }
+        portablePatients.push({ ...p, photos: inlinedPhotos, reviews: inlinedReviews });
+      }
+
       const payload = {
         app: 'ortho-patient-tracker',
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
-        patients: list,
+        patients: portablePatients,
       };
-      const json = JSON.stringify(payload, null, 2);
+      const json = JSON.stringify(payload);
       const fileName = `ortho-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      const uri = FileSystem.cacheDirectory + fileName;
+      const uri = (FileSystem.cacheDirectory || '') + fileName;
       await FileSystem.writeAsStringAsync(uri, json, { encoding: FileSystem.EncodingType.UTF8 });
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: fileName });
@@ -91,8 +105,7 @@ export default function ImportExportScreen() {
             onPress: async () => {
               setBusy(true);
               try {
-                await savePatients(incoming);
-                await refresh();
+                await replaceAll(incoming);
                 Alert.alert('Imported', `${incoming.length} patient record(s) restored.`);
               } catch (e) {
                 console.warn(e);
@@ -134,13 +147,10 @@ export default function ImportExportScreen() {
           disabled={busy}
           testID="export-json-btn"
         >
-          <View style={styles.cardIcon}>
-            <Ionicons name="cloud-download-outline" size={22} color={C.accent} />
-          </View>
+          <View style={styles.cardIcon}><Ionicons name="cloud-download-outline" size={22} color={C.accent} /></View>
           <Text style={styles.cardTitle}>Export JSON Backup</Text>
           <Text style={styles.cardSub}>
-            Saves a single file containing every patient, photo, review, and edit history entry. Shareable via your
-            preferred app.
+            Saves a single portable file containing every patient, photo (inlined), review and edit history.
           </Text>
           {busy && <ActivityIndicator color={C.accent} style={{ marginTop: 10 }} />}
         </TouchableOpacity>
@@ -151,9 +161,7 @@ export default function ImportExportScreen() {
           disabled={busy}
           testID="import-json-btn"
         >
-          <View style={[styles.cardIcon, { backgroundColor: C.surface2 }]}>
-            <Ionicons name="cloud-upload-outline" size={22} color={C.text} />
-          </View>
+          <View style={[styles.cardIcon, { backgroundColor: C.surface2 }]}><Ionicons name="cloud-upload-outline" size={22} color={C.text} /></View>
           <Text style={styles.cardTitle}>Import Backup</Text>
           <Text style={styles.cardSub}>
             Restore patient records from a previous JSON backup file. Your current data will be replaced.
@@ -162,9 +170,7 @@ export default function ImportExportScreen() {
 
         <View style={styles.warn}>
           <Ionicons name="warning-outline" size={16} color={C.warning} />
-          <Text style={styles.warnTxt}>
-            Importing will overwrite current data. Export a backup first if you want to keep it.
-          </Text>
+          <Text style={styles.warnTxt}>Importing will overwrite current data. Export a backup first if you want to keep it.</Text>
         </View>
       </ScrollView>
     </SafeAreaView>

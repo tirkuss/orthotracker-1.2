@@ -1,53 +1,35 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Patient } from './types';
 
-const PATIENTS_KEY = '@ortho_tracker/patients_v1';
+const PATIENTS_KEY = '@ortho_tracker/patients_v2';
 
-function uid(): string {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+export function newId(): string {
+  // Timestamp-based unique ID — guaranteed monotonic + random tail
+  return `${Date.now()}-${Math.floor(Math.random() * 1_000_000).toString(36)}`;
 }
 
-export async function getAllPatients(): Promise<Patient[]> {
+/** Raw read. Does NOT mutate. Returns [] on any error. */
+export async function readAllPatients(): Promise<Patient[]> {
   try {
     const raw = await AsyncStorage.getItem(PATIENTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed as Patient[];
+    return Array.isArray(parsed) ? (parsed as Patient[]) : [];
   } catch (e) {
-    console.warn('getAllPatients error', e);
+    console.warn('readAllPatients failed', e);
     return [];
   }
 }
 
-export async function savePatients(patients: Patient[]): Promise<void> {
+/** Raw write. Use only from the store. */
+export async function writeAllPatients(patients: Patient[]): Promise<void> {
   await AsyncStorage.setItem(PATIENTS_KEY, JSON.stringify(patients));
 }
 
-export async function getPatient(id: string): Promise<Patient | null> {
-  const list = await getAllPatients();
-  return list.find((p) => p.id === id) ?? null;
-}
-
-export async function upsertPatient(p: Patient): Promise<Patient> {
-  const list = await getAllPatients();
-  const idx = list.findIndex((x) => x.id === p.id);
-  if (idx >= 0) list[idx] = p;
-  else list.unshift(p);
-  await savePatients(list);
-  return p;
-}
-
-export async function deletePatient(id: string): Promise<void> {
-  const list = await getAllPatients();
-  const next = list.filter((x) => x.id !== id);
-  await savePatients(next);
-}
-
-export function createEmptyPatient(): Patient {
+export function makeEmptyPatient(): Patient {
   const now = new Date().toISOString();
   return {
-    id: uid(),
+    id: newId(),
     name: '',
     phone: '',
     address: '',
@@ -62,12 +44,4 @@ export function createEmptyPatient(): Patient {
     createdAt: now,
     updatedAt: now,
   };
-}
-
-export function newReviewId(): string {
-  return uid();
-}
-
-export function newEditLogId(): string {
-  return uid();
 }

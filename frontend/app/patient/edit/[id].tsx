@@ -17,8 +17,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { getPatient, newEditLogId, upsertPatient } from '../../../src/storage';
-import { Patient } from '../../../src/types';
+import { usePatientStore } from '../../../src/store';
+import { EditLogEntry, MAX_PHOTOS_PER_PATIENT } from '../../../src/types';
+import { saveCompressedPhoto, deletePhoto } from '../../../src/photos';
+import { newId } from '../../../src/storage';
 
 const C = {
   bg: '#FBFBF9',
@@ -29,41 +31,58 @@ const C = {
   textSecondary: '#5C5C58',
   textMuted: '#8A8A85',
   accent: '#6F8E7C',
-  destructive: '#D95D5D',
 };
-
-const EDITABLE: { key: keyof Patient; label: string; multiline?: boolean; keyboard?: 'default' | 'phone-pad' }[] = [
-  { key: 'name', label: 'Full name' },
-  { key: 'phone', label: 'Phone', keyboard: 'phone-pad' },
-  { key: 'address', label: 'Address', multiline: true },
-  { key: 'clinic', label: 'Clinic' },
-  { key: 'complaint', label: 'Chief complaint', multiline: true },
-  { key: 'treatmentPlan', label: 'Treatment plan', multiline: true },
-  { key: 'notes', label: 'Notes', multiline: true },
-];
 
 export default function EditPatientScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [original, setOriginal] = useState<Patient | null>(null);
-  const [draft, setDraft] = useState<Patient | null>(null);
+  const original = usePatientStore((s) => s.patients.find((p) => p.id === id));
+  const updatePatient = usePatientStore((s) => s.updatePatient);
+
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [clinic, setClinic] = useState('');
+  const [complaint, setComplaint] = useState('');
+  const [treatmentPlan, setTreatmentPlan] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [showDate, setShowDate] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
-    (async () => {
-      if (!id) return;
-      const p = await getPatient(id);
-      setOriginal(p);
-      setDraft(p ? { ...p, photos: [...p.photos] } : null);
-    })();
-  }, [id]);
+    if (original && !loaded) {
+      setName(original.name);
+      setPhone(original.phone);
+      setAddress(original.address);
+      setClinic(original.clinic);
+      setComplaint(original.complaint);
+      setTreatmentPlan(original.treatmentPlan);
+      setStartDate(original.startDate);
+      setNotes(original.notes);
+      setPhotos([...original.photos]);
+      setLoaded(true);
+    }
+  }, [original, loaded]);
 
   const isDirty = useMemo(() => {
-    if (!original || !draft) return false;
-    return JSON.stringify({ ...original, updatedAt: '' }) !== JSON.stringify({ ...draft, updatedAt: '' });
-  }, [original, draft]);
+    if (!original) return false;
+    return (
+      name !== original.name ||
+      phone !== original.phone ||
+      address !== original.address ||
+      clinic !== original.clinic ||
+      complaint !== original.complaint ||
+      treatmentPlan !== original.treatmentPlan ||
+      startDate !== original.startDate ||
+      notes !== original.notes ||
+      JSON.stringify(photos) !== JSON.stringify(original.photos)
+    );
+  }, [original, name, phone, address, clinic, complaint, treatmentPlan, startDate, notes, photos]);
 
   const handleClose = () => {
     if (!isDirty) {
@@ -76,78 +95,104 @@ export default function EditPatientScreen() {
     ]);
   };
 
-  const pickPhoto = async () => {
+  const addFromGallery = async () => {
+    if (!original) return;
+    if (photos.length >= MAX_PHOTOS_PER_PATIENT) {
+      Alert.alert('Photo limit reached', `You can attach up to ${MAX_PHOTOS_PER_PATIENT} photos per patient.`);
+      return;
+    }
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert('Permission needed', 'Please allow photo library access.');
       return;
     }
+    const remaining = MAX_PHOTOS_PER_PATIENT - photos.length;
     const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
-      quality: 0.7,
-      base64: true,
+      selectionLimit: remaining,
+      quality: 1,
     });
-    if (res.canceled || !draft) return;
-    const newPhotos = res.assets.filter((a) => a.base64).map((a) => `data:image/jpeg;base64,${a.base64}`);
-    setDraft({ ...draft, photos: [...draft.photos, ...newPhotos] });
+    if (res.canceled) return;
+    setPicking(true);
+    try {
+      const saved: string[] = [];
+      for (const a of res.assets.slice(0, remaining)) {
+        const uri = await saveCompressedPhoto(a.uri, original.id);
+        saved.push(uri);
+      }
+      setPhotos((prev) => [...prev, ...saved]);
+    } catch (e) {
+      console.warn(e);
+      Alert.alert('Could not add photos', 'Please try again.');
+    } finally {
+      setPicking(false);
+    }
   };
 
-  const removePhoto = (idx: number) => {
-    if (!draft) return;
-    setDraft({ ...draft, photos: draft.photos.filter((_, i) => i !== idx) });
+  const removePhoto = async (idx: number) => {
+    const uri = photos[idx];
+    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+    // don't delete file yet — user may cancel. We'll sweep orphans on next save.
+    void uri;
   };
 
   const onSave = async () => {
-    if (!original || !draft) return;
-    if (!draft.name.trim()) {
+    if (!original) return;
+    if (!name.trim()) {
       Alert.alert('Name required', 'Please enter the patient name.');
       return;
     }
     setSaving(true);
     try {
       const now = new Date().toISOString();
-      const newHistory = [...draft.editHistory];
-
-      EDITABLE.forEach(({ key, label }) => {
-        const a = (original[key] ?? '') as string;
-        const b = (draft[key] ?? '') as string;
-        if (a !== b) {
-          newHistory.push({
-            id: newEditLogId(),
-            timestamp: now,
-            field: label,
-            oldValue: String(a),
-            newValue: String(b),
-          });
+      const edits: EditLogEntry[] = [];
+      const pairs: { field: string; oldV: string; newV: string }[] = [
+        { field: 'Full name', oldV: original.name, newV: name.trim() },
+        { field: 'Phone', oldV: original.phone, newV: phone.trim() },
+        { field: 'Address', oldV: original.address, newV: address.trim() },
+        { field: 'Clinic', oldV: original.clinic, newV: clinic.trim() },
+        { field: 'Chief complaint', oldV: original.complaint, newV: complaint.trim() },
+        { field: 'Treatment plan', oldV: original.treatmentPlan, newV: treatmentPlan.trim() },
+        { field: 'Start date', oldV: original.startDate, newV: startDate },
+        { field: 'Notes', oldV: original.notes, newV: notes.trim() },
+      ];
+      for (const { field, oldV, newV } of pairs) {
+        if (oldV !== newV) {
+          edits.push({ id: newId(), timestamp: now, field, oldValue: oldV, newValue: newV });
         }
-      });
-
-      if (original.startDate !== draft.startDate) {
-        newHistory.push({
-          id: newEditLogId(),
-          timestamp: now,
-          field: 'Start date',
-          oldValue: original.startDate,
-          newValue: draft.startDate,
-        });
       }
-      if (original.photos.length !== draft.photos.length) {
-        newHistory.push({
-          id: newEditLogId(),
+      if (original.photos.length !== photos.length) {
+        edits.push({
+          id: newId(),
           timestamp: now,
           field: 'Initial photos',
           oldValue: `${original.photos.length} photo(s)`,
-          newValue: `${draft.photos.length} photo(s)`,
+          newValue: `${photos.length} photo(s)`,
         });
       }
 
-      await upsertPatient({
-        ...draft,
-        name: draft.name.trim(),
-        editHistory: newHistory,
-        updatedAt: now,
-      });
+      // delete any photos the user removed during edit
+      const removed = original.photos.filter((u) => !photos.includes(u));
+      await Promise.all(removed.map((u) => deletePhoto(u)));
+
+      await updatePatient(
+        {
+          ...original,
+          name: name.trim(),
+          phone: phone.trim(),
+          address: address.trim(),
+          clinic: clinic.trim(),
+          complaint: complaint.trim(),
+          treatmentPlan: treatmentPlan.trim(),
+          startDate,
+          notes: notes.trim(),
+          photos,
+          editHistory: original.editHistory,
+          updatedAt: now,
+        },
+        edits
+      );
       router.back();
     } catch (e) {
       console.warn(e);
@@ -157,7 +202,7 @@ export default function EditPatientScreen() {
     }
   };
 
-  if (!draft) {
+  if (!original || !loaded) {
     return (
       <SafeAreaView style={styles.safe}>
         <ActivityIndicator color={C.accent} style={{ marginTop: 60 }} />
@@ -173,80 +218,84 @@ export default function EditPatientScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerOverline}>EDIT PATIENT</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>{draft.name}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>{original.name}</Text>
         </View>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }} showsVerticalScrollIndicator={false}>
-          {EDITABLE.map(({ key, label, multiline, keyboard }) => (
-            <View key={String(key)} style={styles.fieldWrap}>
-              <Text style={styles.label}>{label}</Text>
-              <TextInput
-                testID={`edit-input-${String(key)}`}
-                value={(draft[key] ?? '') as string}
-                onChangeText={(v) => setDraft({ ...draft, [key]: v } as Patient)}
-                placeholder={label}
-                placeholderTextColor={C.textMuted}
-                style={[styles.input, multiline && styles.inputMulti]}
-                multiline={multiline}
-                keyboardType={keyboard || 'default'}
-              />
-            </View>
-          ))}
-
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Full name</Text>
+            <TextInput testID="edit-input-name" value={name} onChangeText={setName} style={styles.input} autoCapitalize="words" autoCorrect={false} />
+          </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Phone</Text>
+            <TextInput testID="edit-input-phone" value={phone} onChangeText={setPhone} style={styles.input} keyboardType="phone-pad" />
+          </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Address</Text>
+            <TextInput testID="edit-input-address" value={address} onChangeText={setAddress} style={[styles.input, styles.inputMulti]} multiline />
+          </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Clinic</Text>
+            <TextInput testID="edit-input-clinic" value={clinic} onChangeText={setClinic} style={styles.input} />
+          </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Chief complaint</Text>
+            <TextInput testID="edit-input-complaint" value={complaint} onChangeText={setComplaint} style={[styles.input, styles.inputMulti]} multiline />
+          </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Treatment plan</Text>
+            <TextInput testID="edit-input-treatment" value={treatmentPlan} onChangeText={setTreatmentPlan} style={[styles.input, styles.inputMulti]} multiline />
+          </View>
           <View style={styles.fieldWrap}>
             <Text style={styles.label}>Start date</Text>
             <TouchableOpacity style={[styles.input, styles.dateRow]} onPress={() => setShowDate(true)}>
-              <Text style={{ color: C.text, fontSize: 15 }}>{draft.startDate}</Text>
+              <Text style={{ color: C.text, fontSize: 15 }}>{startDate}</Text>
               <Ionicons name="calendar-outline" size={18} color={C.textSecondary} />
             </TouchableOpacity>
             {showDate && (
               <DateTimePicker
-                value={new Date(draft.startDate)}
+                value={new Date(startDate)}
                 mode="date"
                 display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                 onChange={(_, d) => {
                   setShowDate(Platform.OS === 'ios');
-                  if (d) setDraft({ ...draft, startDate: d.toISOString().slice(0, 10) });
+                  if (d) setStartDate(d.toISOString().slice(0, 10));
                 }}
               />
             )}
           </View>
+          <View style={styles.fieldWrap}>
+            <Text style={styles.label}>Notes</Text>
+            <TextInput testID="edit-input-notes" value={notes} onChangeText={setNotes} style={[styles.input, styles.inputMulti]} multiline />
+          </View>
 
-          <Text style={[styles.sectionOverline, { marginTop: 16 }]}>INITIAL PHOTOS</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 16, marginBottom: 14 }}>
+            <Text style={styles.sectionOverline}>INITIAL PHOTOS</Text>
+            <Text style={styles.photoCount}>{photos.length}/{MAX_PHOTOS_PER_PATIENT}</Text>
+          </View>
           <View style={styles.photoRow}>
-            {draft.photos.map((uri, idx) => (
-              <View key={idx} style={styles.photoWrap}>
+            {photos.map((uri, idx) => (
+              <View key={`${uri}-${idx}`} style={styles.photoWrap}>
                 <Image source={{ uri }} style={styles.photo} />
                 <TouchableOpacity style={styles.photoRemove} onPress={() => removePhoto(idx)}>
                   <Ionicons name="close" size={14} color="#fff" />
                 </TouchableOpacity>
               </View>
             ))}
-            <TouchableOpacity style={styles.addPhotoBox} onPress={pickPhoto}>
-              <Ionicons name="add" size={22} color={C.textSecondary} />
-              <Text style={styles.addPhotoText}>Add</Text>
-            </TouchableOpacity>
+            {photos.length < MAX_PHOTOS_PER_PATIENT && (
+              <TouchableOpacity style={styles.addPhotoBox} onPress={addFromGallery} disabled={picking}>
+                {picking ? <ActivityIndicator color={C.textSecondary} /> : <><Ionicons name="add" size={22} color={C.textSecondary} /><Text style={styles.addPhotoText}>Add</Text></>}
+              </TouchableOpacity>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
       <View style={[styles.saveBar, { paddingBottom: 16 + insets.bottom }]}>
-        <TouchableOpacity
-          style={[styles.saveBtn, saving && { opacity: 0.6 }]}
-          onPress={onSave}
-          disabled={saving}
-          testID="edit-save-btn"
-        >
-          {saving ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Ionicons name="checkmark" size={20} color="#fff" />
-              <Text style={styles.saveTxt}>Save Changes</Text>
-            </>
-          )}
+        <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={onSave} disabled={saving} testID="edit-save-btn">
+          {saving ? <ActivityIndicator color="#fff" /> : <><Ionicons name="checkmark" size={20} color="#fff" /><Text style={styles.saveTxt}>Save Changes</Text></>}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -259,7 +308,8 @@ const styles = StyleSheet.create({
   backBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center' },
   headerOverline: { fontSize: 11, letterSpacing: 2.5, color: C.textMuted, fontWeight: '700' },
   headerTitle: { fontSize: 22, fontWeight: '700', color: C.text, letterSpacing: -0.3 },
-  sectionOverline: { fontSize: 11, letterSpacing: 2.5, color: C.accent, fontWeight: '700', marginBottom: 14 },
+  sectionOverline: { fontSize: 11, letterSpacing: 2.5, color: C.accent, fontWeight: '700' },
+  photoCount: { fontSize: 12, color: C.textMuted, fontWeight: '600' },
   fieldWrap: { marginBottom: 16 },
   label: { fontSize: 13, color: C.textSecondary, fontWeight: '500', marginBottom: 8 },
   input: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: C.text },

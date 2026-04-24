@@ -11,12 +11,13 @@ export interface ReviewAppointment {
   date: string; // ISO yyyy-mm-dd
   workDone: string;
   notes: string;
-  photos: string[]; // base64 data URIs
+  /** Local file URIs under FileSystem.documentDirectory — NOT base64 */
+  photos: string[];
   createdAt: string;
 }
 
 export interface Patient {
-  id: string;
+  id: string; // timestamp-based unique
   name: string;
   phone: string;
   address: string;
@@ -25,9 +26,13 @@ export interface Patient {
   treatmentPlan: string;
   startDate: string; // ISO yyyy-mm-dd
   notes: string;
-  photos: string[]; // base64 data URIs
+  /** Local file URIs under FileSystem.documentDirectory — NOT base64 */
+  photos: string[];
   reviews: ReviewAppointment[];
   editHistory: EditLogEntry[];
   createdAt: string;
   updatedAt: string;
 }
+
+export const MAX_PHOTOS_PER_PATIENT = 20;
+export const MAX_PHOTOS_PER_REVIEW = 15;

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,10 @@ import {
   Image,
   StatusBar,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { getAllPatients } from '../src/storage';
+import { usePatientStore } from '../src/store';
 import { Patient } from '../src/types';
 
 const C = {
@@ -31,20 +31,9 @@ const C = {
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [patients, setPatients] = useState<Patient[]>([]);
+  const patients = usePatientStore((s) => s.patients);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
-
-  const load = useCallback(async () => {
-    const list = await getAllPatients();
-    setPatients(list);
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load])
-  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -103,6 +92,8 @@ export default function HomeScreen() {
           onFocus={() => setFocused(true)}
           onBlur={() => setTimeout(() => setFocused(false), 150)}
           returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="words"
         />
         {query.length > 0 && (
           <TouchableOpacity onPress={() => setQuery('')} testID="search-clear-btn">
@@ -189,11 +180,13 @@ export default function HomeScreen() {
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 120 }}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={renderHeader}
-        ListEmptyComponent={!query && patients.length === 0 ? renderEmpty : (
-          <View style={styles.noMatchWrap}>
-            <Text style={styles.emptySub}>No patients match &quot;{query}&quot;.</Text>
-          </View>
-        )}
+        ListEmptyComponent={
+          !query && patients.length === 0 ? renderEmpty : (
+            <View style={styles.noMatchWrap}>
+              <Text style={styles.emptySub}>No patients match &quot;{query}&quot;.</Text>
+            </View>
+          )
+        }
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.card}
@@ -238,146 +231,32 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-between',
   },
-  overline: {
-    fontSize: 11,
-    letterSpacing: 3,
-    color: C.textMuted,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
+  overline: { fontSize: 11, letterSpacing: 3, color: C.textMuted, fontWeight: '700', marginBottom: 2 },
   title: { fontSize: 32, fontWeight: '700', color: C.text, letterSpacing: -0.5 },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: C.surface2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  searchWrap: {
-    backgroundColor: C.surface2,
-    borderRadius: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginTop: 8,
-  },
+  iconBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center' },
+  searchWrap: { backgroundColor: C.surface2, borderRadius: 14, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, marginTop: 8 },
   searchInput: { flex: 1, fontSize: 15, color: C.text, padding: 0 },
-  suggestBox: {
-    backgroundColor: C.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: C.border,
-    marginTop: 8,
-    paddingVertical: 4,
-  },
-  suggestRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
+  suggestBox: { backgroundColor: C.surface, borderRadius: 14, borderWidth: 1, borderColor: C.border, marginTop: 8, paddingVertical: 4 },
+  suggestRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
   suggestText: { fontSize: 15, color: C.text, marginLeft: 10 },
   quickRow: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  quickCard: {
-    flex: 1,
-    backgroundColor: C.surface,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: C.border,
-    padding: 16,
-  },
-  quickIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
+  quickCard: { flex: 1, backgroundColor: C.surface, borderRadius: 18, borderWidth: 1, borderColor: C.border, padding: 16 },
+  quickIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   quickTitle: { fontSize: 15, fontWeight: '700', color: C.text },
   quickSub: { fontSize: 12, color: C.textSecondary, marginTop: 2 },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'space-between',
-    marginTop: 28,
-    marginBottom: 12,
-  },
-  sectionOverline: {
-    fontSize: 11,
-    letterSpacing: 2.5,
-    color: C.textSecondary,
-    fontWeight: '700',
-  },
+  sectionHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 28, marginBottom: 12 },
+  sectionOverline: { fontSize: 11, letterSpacing: 2.5, color: C.textSecondary, fontWeight: '700' },
   sectionCount: { fontSize: 12, color: C.textMuted },
-  card: {
-    backgroundColor: C.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: C.border,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 10,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: C.accentLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 4,
-  },
+  card: { backgroundColor: C.surface, borderRadius: 16, borderWidth: 1, borderColor: C.border, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
+  avatar: { width: 44, height: 44, borderRadius: 12, backgroundColor: C.accentLight, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
   avatarText: { color: C.accent, fontWeight: '700', fontSize: 15 },
   cardName: { color: C.text, fontSize: 16, fontWeight: '600' },
   cardMeta: { color: C.textMuted, fontSize: 12, marginTop: 2 },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: C.accent,
-    marginRight: 8,
-  },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: C.dark,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 8,
-  },
+  statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.accent, marginRight: 8 },
+  fab: { position: 'absolute', right: 20, width: 60, height: 60, borderRadius: 30, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 16, elevation: 8 },
   emptyWrap: { alignItems: 'center', paddingVertical: 40 },
-  emptyImg: {
-    width: 180,
-    height: 180,
-    borderRadius: 20,
-    marginBottom: 20,
-  },
-  emptyTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: C.text,
-    marginBottom: 8,
-    letterSpacing: -0.3,
-  },
-  emptySub: {
-    fontSize: 14,
-    color: C.textSecondary,
-    textAlign: 'center',
-    paddingHorizontal: 40,
-    lineHeight: 20,
-  },
+  emptyImg: { width: 180, height: 180, borderRadius: 20, marginBottom: 20 },
+  emptyTitle: { fontSize: 22, fontWeight: '700', color: C.text, marginBottom: 8, letterSpacing: -0.3 },
+  emptySub: { fontSize: 14, color: C.textSecondary, textAlign: 'center', paddingHorizontal: 40, lineHeight: 20 },
   noMatchWrap: { alignItems: 'center', paddingVertical: 40 },
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -17,8 +17,10 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { getPatient, newReviewId, upsertPatient } from '../../../src/storage';
-import { Patient } from '../../../src/types';
+import { usePatientStore } from '../../../src/store';
+import { MAX_PHOTOS_PER_REVIEW } from '../../../src/types';
+import { saveCompressedPhoto, deletePhoto } from '../../../src/photos';
+import { newId } from '../../../src/storage';
 
 const C = {
   bg: '#FBFBF9',
@@ -29,29 +31,22 @@ const C = {
   textSecondary: '#5C5C58',
   textMuted: '#8A8A85',
   accent: '#6F8E7C',
-  destructive: '#D95D5D',
 };
 
 export default function AddReviewScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const patient = usePatientStore((s) => s.patients.find((p) => p.id === id));
+  const addReview = usePatientStore((s) => s.addReview);
 
-  const [patient, setPatient] = useState<Patient | null>(null);
   const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [workDone, setWorkDone] = useState('');
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [showDate, setShowDate] = useState(false);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      if (!id) return;
-      const p = await getPatient(id);
-      setPatient(p);
-    })();
-  }, [id]);
+  const [picking, setPicking] = useState(false);
 
   const isDirty = useMemo(
     () => workDone.trim() !== '' || notes.trim() !== '' || photos.length > 0,
@@ -63,46 +58,87 @@ export default function AddReviewScreen() {
       router.back();
       return;
     }
-    Alert.alert(
-      'Discard review?',
-      'You have unsaved review details. Going back will discard them.',
-      [
-        { text: 'Keep editing', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: () => router.back() },
-      ]
-    );
+    Alert.alert('Discard review?', 'You have unsaved review details. Going back will discard them.', [
+      { text: 'Keep editing', style: 'cancel' },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: async () => {
+          await Promise.all(photos.map((u) => deletePhoto(u)));
+          router.back();
+        },
+      },
+    ]);
   };
 
-  const pickPhoto = async () => {
+  const addFromGallery = async () => {
+    if (!patient) return;
+    if (photos.length >= MAX_PHOTOS_PER_REVIEW) {
+      Alert.alert('Photo limit reached', `You can attach up to ${MAX_PHOTOS_PER_REVIEW} photos per visit.`);
+      return;
+    }
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert('Permission needed', 'Please allow photo library access.');
       return;
     }
+    const remaining = MAX_PHOTOS_PER_REVIEW - photos.length;
     const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
-      quality: 0.7,
-      base64: true,
+      selectionLimit: remaining,
+      quality: 1,
     });
     if (res.canceled) return;
-    const newPhotos = res.assets.filter((a) => a.base64).map((a) => `data:image/jpeg;base64,${a.base64}`);
-    setPhotos((prev) => [...prev, ...newPhotos]);
+    setPicking(true);
+    try {
+      const saved: string[] = [];
+      for (const a of res.assets.slice(0, remaining)) {
+        const uri = await saveCompressedPhoto(a.uri, patient.id);
+        saved.push(uri);
+      }
+      setPhotos((prev) => [...prev, ...saved]);
+    } catch (e) {
+      console.warn(e);
+      Alert.alert('Could not add photos', 'Please try again.');
+    } finally {
+      setPicking(false);
+    }
   };
 
-  const takePhoto = async () => {
+  const addFromCamera = async () => {
+    if (!patient) return;
+    if (photos.length >= MAX_PHOTOS_PER_REVIEW) {
+      Alert.alert('Photo limit reached', `You can attach up to ${MAX_PHOTOS_PER_REVIEW} photos per visit.`);
+      return;
+    }
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert('Permission needed', 'Please allow camera access.');
       return;
     }
-    const res = await ImagePicker.launchCameraAsync({ quality: 0.7, base64: true });
+    const res = await ImagePicker.launchCameraAsync({ quality: 1 });
     if (res.canceled) return;
-    const a = res.assets[0];
-    if (a?.base64) setPhotos((prev) => [...prev, `data:image/jpeg;base64,${a.base64}`]);
+    setPicking(true);
+    try {
+      const a = res.assets[0];
+      if (a?.uri) {
+        const uri = await saveCompressedPhoto(a.uri, patient.id);
+        setPhotos((prev) => [...prev, uri]);
+      }
+    } catch (e) {
+      console.warn(e);
+      Alert.alert('Could not add photo', 'Please try again.');
+    } finally {
+      setPicking(false);
+    }
   };
 
-  const removePhoto = (idx: number) => setPhotos((prev) => prev.filter((_, i) => i !== idx));
+  const removePhoto = async (idx: number) => {
+    const uri = photos[idx];
+    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+    await deletePhoto(uri);
+  };
 
   const onSave = async () => {
     if (!patient) return;
@@ -112,23 +148,14 @@ export default function AddReviewScreen() {
     }
     setSaving(true);
     try {
-      const now = new Date().toISOString();
-      const updated: Patient = {
-        ...patient,
-        reviews: [
-          ...patient.reviews,
-          {
-            id: newReviewId(),
-            date,
-            workDone: workDone.trim(),
-            notes: notes.trim(),
-            photos,
-            createdAt: now,
-          },
-        ],
-        updatedAt: now,
-      };
-      await upsertPatient(updated);
+      await addReview(patient.id, {
+        id: newId(),
+        date,
+        workDone: workDone.trim(),
+        notes: notes.trim(),
+        photos,
+        createdAt: new Date().toISOString(),
+      });
       router.back();
     } catch (e) {
       console.warn(e);
@@ -205,38 +232,37 @@ export default function AddReviewScreen() {
             />
           </View>
 
-          <Text style={styles.sectionOverline}>ADD PHOTOS</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 }}>
+            <Text style={styles.sectionOverline}>ADD PHOTOS</Text>
+            <Text style={styles.photoCount}>{photos.length}/{MAX_PHOTOS_PER_REVIEW}</Text>
+          </View>
           <View style={styles.photoRow}>
             {photos.map((uri, idx) => (
-              <View key={idx} style={styles.photoWrap}>
+              <View key={`${uri}-${idx}`} style={styles.photoWrap}>
                 <Image source={{ uri }} style={styles.photo} />
                 <TouchableOpacity style={styles.photoRemove} onPress={() => removePhoto(idx)}>
                   <Ionicons name="close" size={14} color="#fff" />
                 </TouchableOpacity>
               </View>
             ))}
-            <TouchableOpacity style={styles.addPhotoBox} onPress={pickPhoto} testID="review-add-gallery">
-              <Ionicons name="images-outline" size={22} color={C.textSecondary} />
-              <Text style={styles.addPhotoText}>Gallery</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.addPhotoBox} onPress={takePhoto} testID="review-add-camera">
-              <Ionicons name="camera-outline" size={22} color={C.textSecondary} />
-              <Text style={styles.addPhotoText}>Camera</Text>
-            </TouchableOpacity>
+            {photos.length < MAX_PHOTOS_PER_REVIEW && (
+              <>
+                <TouchableOpacity style={styles.addPhotoBox} onPress={addFromGallery} disabled={picking} testID="review-add-gallery">
+                  {picking ? <ActivityIndicator color={C.textSecondary} /> : <><Ionicons name="images-outline" size={22} color={C.textSecondary} /><Text style={styles.addPhotoText}>Gallery</Text></>}
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.addPhotoBox} onPress={addFromCamera} disabled={picking} testID="review-add-camera">
+                  <Ionicons name="camera-outline" size={22} color={C.textSecondary} />
+                  <Text style={styles.addPhotoText}>Camera</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
       <View style={[styles.saveBar, { paddingBottom: 16 + insets.bottom }]}>
         <TouchableOpacity style={[styles.saveBtn, saving && { opacity: 0.6 }]} onPress={onSave} disabled={saving} testID="review-save-btn">
-          {saving ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <>
-              <Ionicons name="checkmark" size={20} color="#fff" />
-              <Text style={styles.saveTxt}>Save Review</Text>
-            </>
-          )}
+          {saving ? <ActivityIndicator color="#fff" /> : <><Ionicons name="checkmark" size={20} color="#fff" /><Text style={styles.saveTxt}>Save Review</Text></>}
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -249,7 +275,8 @@ const styles = StyleSheet.create({
   backBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center' },
   headerOverline: { fontSize: 11, letterSpacing: 2.5, color: C.textMuted, fontWeight: '700' },
   headerTitle: { fontSize: 22, fontWeight: '700', color: C.text, letterSpacing: -0.3 },
-  sectionOverline: { fontSize: 11, letterSpacing: 2.5, color: C.accent, fontWeight: '700', marginBottom: 14, marginTop: 8 },
+  sectionOverline: { fontSize: 11, letterSpacing: 2.5, color: C.accent, fontWeight: '700' },
+  photoCount: { fontSize: 12, color: C.textMuted, fontWeight: '600' },
   fieldWrap: { marginBottom: 16 },
   label: { fontSize: 13, color: C.textSecondary, fontWeight: '500', marginBottom: 8 },
   input: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: C.text },

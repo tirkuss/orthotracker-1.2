@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,10 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { deletePatient, getPatient } from '../../src/storage';
-import { Patient } from '../../src/types';
+import { usePatientStore } from '../../src/store';
 import { exportPatientPdf } from '../../src/pdf';
 
 const C = {
@@ -34,23 +33,10 @@ export default function PatientProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [patient, setPatient] = useState<Patient | null>(null);
-  const [loading, setLoading] = useState(true);
+  const patient = usePatientStore((s) => s.patients.find((p) => p.id === id));
+  const hydrated = usePatientStore((s) => s.hydrated);
+  const deletePatientById = usePatientStore((s) => s.deletePatientById);
   const [exporting, setExporting] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!id) return;
-    setLoading(true);
-    const p = await getPatient(id);
-    setPatient(p);
-    setLoading(false);
-  }, [id]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-    }, [load])
-  );
 
   const handleDelete = () => {
     if (!patient) return;
@@ -60,7 +46,7 @@ export default function PatientProfileScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          await deletePatient(patient.id);
+          await deletePatientById(patient.id);
           router.back();
         },
       },
@@ -80,7 +66,7 @@ export default function PatientProfileScreen() {
     }
   };
 
-  if (loading) {
+  if (!hydrated) {
     return (
       <SafeAreaView style={styles.safe}>
         <ActivityIndicator color={C.accent} style={{ marginTop: 60 }} />
@@ -118,16 +104,9 @@ export default function PatientProfileScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerOverline}>PATIENT</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {patient.name}
-          </Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>{patient.name}</Text>
         </View>
-        <TouchableOpacity
-          style={styles.iconBtn}
-          onPress={() => router.push(`/patient/edit/${patient.id}`)}
-          testID="profile-edit-btn"
-          accessibilityLabel="Edit patient"
-        >
+        <TouchableOpacity style={styles.iconBtn} onPress={() => router.push(`/patient/edit/${patient.id}`)} testID="profile-edit-btn" accessibilityLabel="Edit patient">
           <Ionicons name="create-outline" size={20} color={C.text} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.iconBtn} onPress={handleDelete} testID="profile-delete-btn" accessibilityLabel="Delete patient">
@@ -136,7 +115,6 @@ export default function PatientProfileScreen() {
       </View>
 
       <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 140 }} showsVerticalScrollIndicator={false}>
-        {/* Personal Info */}
         <View style={styles.card}>
           <Text style={styles.cardOverline}>PERSONAL</Text>
           <Info label="Phone" value={patient.phone} />
@@ -145,7 +123,6 @@ export default function PatientProfileScreen() {
           <Info label="Start date" value={patient.startDate} />
         </View>
 
-        {/* Clinical Info */}
         <View style={styles.card}>
           <Text style={styles.cardOverline}>CLINICAL</Text>
           <Info label="Chief complaint" value={patient.complaint} />
@@ -153,27 +130,20 @@ export default function PatientProfileScreen() {
           <Info label="Notes" value={patient.notes} />
         </View>
 
-        {/* Photos */}
         <View style={styles.card}>
-          <Text style={styles.cardOverline}>INITIAL PHOTOS</Text>
+          <Text style={styles.cardOverline}>INITIAL PHOTOS ({patient.photos.length})</Text>
           {patient.photos.length === 0 ? (
             <Text style={styles.mutedLine}>No initial photos added.</Text>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
               {patient.photos.map((uri, i) => (
-                <Image key={i} source={{ uri }} style={styles.photo} />
+                <Image key={`${uri}-${i}`} source={{ uri }} style={styles.photo} />
               ))}
             </ScrollView>
           )}
         </View>
 
-        {/* Export PDF */}
-        <TouchableOpacity
-          style={styles.pdfBtn}
-          onPress={handleExportPdf}
-          disabled={exporting}
-          testID="profile-export-pdf-btn"
-        >
+        <TouchableOpacity style={styles.pdfBtn} onPress={handleExportPdf} disabled={exporting} testID="profile-export-pdf-btn">
           {exporting ? (
             <ActivityIndicator color={C.text} />
           ) : (
@@ -184,7 +154,6 @@ export default function PatientProfileScreen() {
           )}
         </TouchableOpacity>
 
-        {/* Review History */}
         <View style={[styles.card, { paddingBottom: 8 }]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <Text style={styles.cardOverline}>REVIEW HISTORY</Text>
@@ -198,15 +167,13 @@ export default function PatientProfileScreen() {
               <View key={r.id} style={styles.timelineItem}>
                 <View style={styles.timelineDot} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.timelineDate}>
-                    Visit {sortedReviews.length - idx} · {r.date}
-                  </Text>
+                  <Text style={styles.timelineDate}>Visit {sortedReviews.length - idx} · {r.date}</Text>
                   {!!r.workDone && <Text style={styles.timelineBody}><Text style={styles.timelineLabel}>Work done: </Text>{r.workDone}</Text>}
                   {!!r.notes && <Text style={styles.timelineBody}><Text style={styles.timelineLabel}>Notes: </Text>{r.notes}</Text>}
                   {r.photos?.length > 0 && (
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 8 }}>
                       {r.photos.map((uri, i) => (
-                        <Image key={i} source={{ uri }} style={styles.thumb} />
+                        <Image key={`${uri}-${i}`} source={{ uri }} style={styles.thumb} />
                       ))}
                     </ScrollView>
                   )}
@@ -216,33 +183,25 @@ export default function PatientProfileScreen() {
           )}
         </View>
 
-        {/* Edit History */}
         {patient.editHistory.length > 0 && (
           <View style={styles.card}>
             <Text style={styles.cardOverline}>EDIT HISTORY</Text>
-            {patient.editHistory
-              .slice()
-              .reverse()
-              .map((e) => (
-                <View key={e.id} style={styles.editRow}>
-                  <Text style={styles.editField}>{e.field}</Text>
-                  <Text style={styles.editWhen}>{new Date(e.timestamp).toLocaleString()}</Text>
-                  <Text style={styles.editDiff} numberOfLines={2}>
-                    <Text style={{ color: C.destructive }}>{e.oldValue || '—'}</Text>
-                    {'  →  '}
-                    <Text style={{ color: C.accent }}>{e.newValue || '—'}</Text>
-                  </Text>
-                </View>
-              ))}
+            {patient.editHistory.slice().reverse().map((e) => (
+              <View key={e.id} style={styles.editRow}>
+                <Text style={styles.editField}>{e.field}</Text>
+                <Text style={styles.editWhen}>{new Date(e.timestamp).toLocaleString()}</Text>
+                <Text style={styles.editDiff} numberOfLines={2}>
+                  <Text style={{ color: C.destructive }}>{e.oldValue || '—'}</Text>
+                  {'  →  '}
+                  <Text style={{ color: C.accent }}>{e.newValue || '—'}</Text>
+                </Text>
+              </View>
+            ))}
           </View>
         )}
       </ScrollView>
 
-      <TouchableOpacity
-        testID="add-review-fab"
-        style={[styles.fab, { bottom: 24 + insets.bottom }]}
-        onPress={() => router.push(`/patient/review/${patient.id}`)}
-      >
+      <TouchableOpacity testID="add-review-fab" style={[styles.fab, { bottom: 24 + insets.bottom }]} onPress={() => router.push(`/patient/review/${patient.id}`)}>
         <Ionicons name="add" size={22} color="#fff" />
         <Text style={styles.fabTxt}>Add Review</Text>
       </TouchableOpacity>
@@ -252,72 +211,22 @@ export default function PatientProfileScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: C.surface2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: C.surface2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  header: { paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  backBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.surface2, alignItems: 'center', justifyContent: 'center' },
   headerOverline: { fontSize: 11, letterSpacing: 2.5, color: C.textMuted, fontWeight: '700' },
   headerTitle: { fontSize: 22, fontWeight: '700', color: C.text, letterSpacing: -0.3 },
-  card: {
-    backgroundColor: C.surface,
-    borderWidth: 1,
-    borderColor: C.border,
-    borderRadius: 18,
-    padding: 18,
-    marginBottom: 14,
-  },
-  cardOverline: {
-    fontSize: 11,
-    letterSpacing: 2.5,
-    color: C.accent,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
+  card: { backgroundColor: C.surface, borderWidth: 1, borderColor: C.border, borderRadius: 18, padding: 18, marginBottom: 14 },
+  cardOverline: { fontSize: 11, letterSpacing: 2.5, color: C.accent, fontWeight: '700', marginBottom: 12 },
   infoRow: { marginBottom: 10 },
   infoLabel: { fontSize: 12, color: C.textMuted, marginBottom: 2 },
   infoValue: { fontSize: 15, color: C.text, lineHeight: 20 },
   mutedLine: { color: C.textMuted, fontSize: 13, lineHeight: 18 },
   photo: { width: 110, height: 110, borderRadius: 14, backgroundColor: C.surface2 },
-  pdfBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: C.surface2,
-    borderWidth: 1,
-    borderColor: C.border,
-    paddingVertical: 14,
-    borderRadius: 14,
-    gap: 8,
-    marginBottom: 14,
-  },
+  pdfBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border, paddingVertical: 14, borderRadius: 14, gap: 8, marginBottom: 14 },
   pdfTxt: { color: C.text, fontWeight: '600', fontSize: 14 },
   timelineItem: { flexDirection: 'row', gap: 12, paddingVertical: 12 },
-  timelineDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: C.accent,
-    marginTop: 6,
-  },
+  timelineDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent, marginTop: 6 },
   timelineDate: { color: C.text, fontSize: 13, fontWeight: '700', letterSpacing: 0.3, marginBottom: 4 },
   timelineBody: { color: C.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 2 },
   timelineLabel: { color: C.textMuted, fontSize: 12, fontWeight: '600' },
@@ -326,22 +235,7 @@ const styles = StyleSheet.create({
   editField: { fontSize: 13, fontWeight: '700', color: C.text },
   editWhen: { fontSize: 11, color: C.textMuted, marginTop: 2 },
   editDiff: { fontSize: 13, color: C.textSecondary, marginTop: 4 },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    paddingHorizontal: 18,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: C.dark,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 8,
-  },
+  fab: { position: 'absolute', right: 20, paddingHorizontal: 18, height: 54, borderRadius: 27, backgroundColor: C.dark, flexDirection: 'row', alignItems: 'center', gap: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.15, shadowRadius: 16, elevation: 8 },
   fabTxt: { color: '#fff', fontWeight: '700', fontSize: 14 },
   centerEmpty: { alignItems: 'center', justifyContent: 'center', flex: 1, padding: 40 },
   emptyTxt: { color: C.textMuted, marginBottom: 20 },
