@@ -193,7 +193,11 @@ export default function EditPatientScreen() {
         },
         edits
       );
-      router.back();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace(`/patient/${original.id}`);
+      }
     } catch (e) {
       console.warn(e);
       Alert.alert('Could not save', 'Please try again.');
