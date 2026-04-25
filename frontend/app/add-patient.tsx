@@ -20,7 +20,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { makeEmptyPatient } from '../src/storage';
 import { usePatientStore } from '../src/store';
 import { MAX_PHOTOS_PER_PATIENT } from '../src/types';
-import { saveCompressedPhoto, deletePhoto } from '../src/photos';
+import { saveCompressedPhoto, deletePhoto, getThumbUri } from '../src/photos';
 
 const C = {
   bg: '#FBFBF9',
@@ -331,7 +331,7 @@ export default function AddPatientScreen() {
           <View style={styles.photoRow}>
             {photos.map((uri, idx) => (
               <View key={`${uri}-${idx}`} style={styles.photoWrap}>
-                <Image source={{ uri }} style={styles.photo} />
+                <Image source={{ uri: getThumbUri(uri) }} style={styles.photo} resizeMode="cover" />
                 <TouchableOpacity style={styles.photoRemove} onPress={() => removePhoto(idx)} testID={`remove-photo-${idx}`}>
                   <Ionicons name="close" size={14} color="#fff" />
                 </TouchableOpacity>

@@ -14,6 +14,10 @@ interface PatientStore {
   updatePatient: (p: Patient, edits?: EditLogEntry[]) => Promise<Patient>;
   /** Appends a review to an existing patient. Safe-merges with disk. */
   addReview: (patientId: string, review: ReviewAppointment) => Promise<void>;
+  /** Updates an existing review and logs edit history entries on the patient. */
+  updateReview: (patientId: string, reviewId: string, updates: Partial<ReviewAppointment>, edits: EditLogEntry[]) => Promise<void>;
+  /** Deletes a review (and its photo files). */
+  deleteReview: (patientId: string, reviewId: string) => Promise<void>;
   /** Deletes a patient + all its photo files. */
   deletePatientById: (id: string) => Promise<void>;
   /** Full replace (for import flow). */
@@ -82,6 +86,46 @@ export const usePatientStore = create<PatientStore>((set, get) => ({
       copy[idx] = {
         ...copy[idx],
         reviews: [...copy[idx].reviews, review],
+        updatedAt: now,
+      };
+      return copy;
+    });
+    set({ patients: next });
+  },
+
+  updateReview: async (patientId, reviewId, updates, edits) => {
+    const now = new Date().toISOString();
+    const next = await mergeWrite((disk) => {
+      const idx = disk.findIndex((x) => x.id === patientId);
+      if (idx < 0) return disk;
+      const p = disk[idx];
+      const reviews = p.reviews.map((r) => (r.id === reviewId ? { ...r, ...updates } : r));
+      const copy = disk.slice();
+      copy[idx] = {
+        ...p,
+        reviews,
+        editHistory: edits.length ? [...p.editHistory, ...edits] : p.editHistory,
+        updatedAt: now,
+      };
+      return copy;
+    });
+    set({ patients: next });
+  },
+
+  deleteReview: async (patientId, reviewId) => {
+    const target = get().patients.find((x) => x.id === patientId);
+    const review = target?.reviews.find((r) => r.id === reviewId);
+    if (review) {
+      await Promise.all(review.photos.map((u) => deletePhoto(u)));
+    }
+    const now = new Date().toISOString();
+    const next = await mergeWrite((disk) => {
+      const idx = disk.findIndex((x) => x.id === patientId);
+      if (idx < 0) return disk;
+      const copy = disk.slice();
+      copy[idx] = {
+        ...copy[idx],
+        reviews: copy[idx].reviews.filter((r) => r.id !== reviewId),
         updatedAt: now,
       };
       return copy;

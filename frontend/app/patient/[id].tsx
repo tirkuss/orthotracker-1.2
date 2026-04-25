@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Image,
   Alert,
   ActivityIndicator,
 } from 'react-native';
@@ -14,6 +13,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { usePatientStore } from '../../src/store';
 import { exportPatientPdf } from '../../src/pdf';
+import { PhotoGallery } from '../../src/components/PhotoGallery';
 
 const C = {
   bg: '#FBFBF9',
@@ -106,10 +106,10 @@ export default function PatientProfileScreen() {
           <Text style={styles.headerOverline}>PATIENT</Text>
           <Text style={styles.headerTitle} numberOfLines={1}>{patient.name}</Text>
         </View>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => router.push(`/patient/edit/${patient.id}`)} testID="profile-edit-btn" accessibilityLabel="Edit patient">
+        <TouchableOpacity style={styles.iconBtn} onPress={() => router.push(`/patient/edit/${patient.id}`)} testID="profile-edit-btn">
           <Ionicons name="create-outline" size={20} color={C.text} />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.iconBtn} onPress={handleDelete} testID="profile-delete-btn" accessibilityLabel="Delete patient">
+        <TouchableOpacity style={styles.iconBtn} onPress={handleDelete} testID="profile-delete-btn">
           <Ionicons name="trash-outline" size={20} color={C.destructive} />
         </TouchableOpacity>
       </View>
@@ -131,22 +131,12 @@ export default function PatientProfileScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardOverline}>INITIAL PHOTOS ({patient.photos.length})</Text>
-          {patient.photos.length === 0 ? (
-            <Text style={styles.mutedLine}>No initial photos added.</Text>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
-              {patient.photos.map((uri, i) => (
-                <Image key={`${uri}-${i}`} source={{ uri }} style={styles.photo} />
-              ))}
-            </ScrollView>
-          )}
+          <Text style={styles.cardOverline}>INITIAL PHOTOS</Text>
+          <PhotoGallery photos={patient.photos} emptyText="No initial photos added." />
         </View>
 
         <TouchableOpacity style={styles.pdfBtn} onPress={handleExportPdf} disabled={exporting} testID="profile-export-pdf-btn">
-          {exporting ? (
-            <ActivityIndicator color={C.text} />
-          ) : (
+          {exporting ? <ActivityIndicator color={C.text} /> : (
             <>
               <Ionicons name="document-text-outline" size={18} color={C.text} />
               <Text style={styles.pdfTxt}>Export Full Profile as PDF</Text>
@@ -164,33 +154,40 @@ export default function PatientProfileScreen() {
             <Text style={styles.mutedLine}>No review appointments yet. Tap the button below to add one.</Text>
           ) : (
             sortedReviews.map((r, idx) => (
-              <View key={r.id} style={styles.timelineItem}>
+              <TouchableOpacity
+                key={r.id}
+                style={styles.timelineItem}
+                activeOpacity={0.7}
+                onPress={() => router.push({ pathname: '/patient/review-edit/[reviewId]', params: { reviewId: r.id, patientId: patient.id } })}
+                testID={`review-item-${r.id}`}
+              >
                 <View style={styles.timelineDot} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.timelineDate}>Visit {sortedReviews.length - idx} · {r.date}</Text>
-                  {!!r.workDone && <Text style={styles.timelineBody}><Text style={styles.timelineLabel}>Work done: </Text>{r.workDone}</Text>}
-                  {!!r.notes && <Text style={styles.timelineBody}><Text style={styles.timelineLabel}>Notes: </Text>{r.notes}</Text>}
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={styles.timelineDate}>Visit {sortedReviews.length - idx} · {r.date}</Text>
+                    <Ionicons name="chevron-forward" size={16} color={C.textMuted} />
+                  </View>
+                  {!!r.workDone && <Text style={styles.timelineBody} numberOfLines={2}><Text style={styles.timelineLabel}>Work done: </Text>{r.workDone}</Text>}
+                  {!!r.notes && <Text style={styles.timelineBody} numberOfLines={2}><Text style={styles.timelineLabel}>Notes: </Text>{r.notes}</Text>}
                   {r.photos?.length > 0 && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 8 }}>
-                      {r.photos.map((uri, i) => (
-                        <Image key={`${uri}-${i}`} source={{ uri }} style={styles.thumb} />
-                      ))}
-                    </ScrollView>
+                    <View style={{ marginTop: 10 }}>
+                      <PhotoGallery photos={r.photos} toggle={false} columns={4} />
+                    </View>
                   )}
                 </View>
-              </View>
+              </TouchableOpacity>
             ))
           )}
         </View>
 
         {patient.editHistory.length > 0 && (
           <View style={styles.card}>
-            <Text style={styles.cardOverline}>EDIT HISTORY</Text>
+            <Text style={styles.cardOverline}>EDIT HISTORY · {patient.editHistory.length}</Text>
             {patient.editHistory.slice().reverse().map((e) => (
               <View key={e.id} style={styles.editRow}>
                 <Text style={styles.editField}>{e.field}</Text>
                 <Text style={styles.editWhen}>{new Date(e.timestamp).toLocaleString()}</Text>
-                <Text style={styles.editDiff} numberOfLines={2}>
+                <Text style={styles.editDiff} numberOfLines={3}>
                   <Text style={{ color: C.destructive }}>{e.oldValue || '—'}</Text>
                   {'  →  '}
                   <Text style={{ color: C.accent }}>{e.newValue || '—'}</Text>
@@ -222,15 +219,13 @@ const styles = StyleSheet.create({
   infoLabel: { fontSize: 12, color: C.textMuted, marginBottom: 2 },
   infoValue: { fontSize: 15, color: C.text, lineHeight: 20 },
   mutedLine: { color: C.textMuted, fontSize: 13, lineHeight: 18 },
-  photo: { width: 110, height: 110, borderRadius: 14, backgroundColor: C.surface2 },
   pdfBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: C.surface2, borderWidth: 1, borderColor: C.border, paddingVertical: 14, borderRadius: 14, gap: 8, marginBottom: 14 },
   pdfTxt: { color: C.text, fontWeight: '600', fontSize: 14 },
-  timelineItem: { flexDirection: 'row', gap: 12, paddingVertical: 12 },
+  timelineItem: { flexDirection: 'row', gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.border },
   timelineDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.accent, marginTop: 6 },
   timelineDate: { color: C.text, fontSize: 13, fontWeight: '700', letterSpacing: 0.3, marginBottom: 4 },
   timelineBody: { color: C.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 2 },
   timelineLabel: { color: C.textMuted, fontSize: 12, fontWeight: '600' },
-  thumb: { width: 72, height: 72, borderRadius: 10, backgroundColor: C.surface2 },
   editRow: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border },
   editField: { fontSize: 13, fontWeight: '700', color: C.text },
   editWhen: { fontSize: 11, color: C.textMuted, marginTop: 2 },

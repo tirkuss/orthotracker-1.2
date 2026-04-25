@@ -19,7 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { usePatientStore } from '../../../src/store';
 import { EditLogEntry, MAX_PHOTOS_PER_PATIENT } from '../../../src/types';
-import { saveCompressedPhoto, deletePhoto } from '../../../src/photos';
+import { saveCompressedPhoto, deletePhoto, getThumbUri } from '../../../src/photos';
 import { newId } from '../../../src/storage';
 
 const C = {
@@ -282,7 +282,7 @@ export default function EditPatientScreen() {
           <View style={styles.photoRow}>
             {photos.map((uri, idx) => (
               <View key={`${uri}-${idx}`} style={styles.photoWrap}>
-                <Image source={{ uri }} style={styles.photo} />
+                <Image source={{ uri: getThumbUri(uri) }} style={styles.photo} resizeMode="cover" />
                 <TouchableOpacity style={styles.photoRemove} onPress={() => removePhoto(idx)}>
                   <Ionicons name="close" size={14} color="#fff" />
                 </TouchableOpacity>

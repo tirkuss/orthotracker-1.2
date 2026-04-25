@@ -10,36 +10,67 @@ async function ensureDir() {
   }
 }
 
+/** From "patient-photos/abc.jpg" derive "patient-photos/abc_thumb.jpg" */
+export function getThumbUri(fullUri: string): string {
+  if (!fullUri) return fullUri;
+  if (fullUri.startsWith('data:')) return fullUri; // imported backups
+  return fullUri.replace(/(\.jpg|\.jpeg|\.png)$/i, '_thumb.jpg');
+}
+
 /**
- * Compresses an image (max 1280px wide, JPEG q=0.6) and writes it to
- * app document storage. Returns the persistent file URI.
+ * Compresses a source image, writes BOTH a full-res copy and a thumbnail to
+ * app document storage. Returns the persistent file URI of the FULL image
+ * (the thumbnail URI is derivable via getThumbUri()).
+ *  - Full:  max 1280 px wide, JPEG q=0.6  (~80–150 KB)
+ *  - Thumb: max 240  px wide, JPEG q=0.5  (~10–20 KB)
  */
 export async function saveCompressedPhoto(srcUri: string, patientId: string): Promise<string> {
   await ensureDir();
-  const manipulated = await ImageManipulator.manipulateAsync(
+  const ts = Date.now();
+  const rand = Math.floor(Math.random() * 1e6);
+  const baseName = `${patientId}_${ts}_${rand}`;
+  const fullDest = `${PHOTO_DIR}${baseName}.jpg`;
+  const thumbDest = `${PHOTO_DIR}${baseName}_thumb.jpg`;
+
+  // Full-res
+  const full = await ImageManipulator.manipulateAsync(
     srcUri,
     [{ resize: { width: 1280 } }],
     { compress: 0.6, format: ImageManipulator.SaveFormat.JPEG }
   );
-  const ts = Date.now();
-  const rand = Math.floor(Math.random() * 1e6);
-  const destUri = `${PHOTO_DIR}${patientId}_${ts}_${rand}.jpg`;
-  await FileSystem.moveAsync({ from: manipulated.uri, to: destUri });
-  return destUri;
+  await FileSystem.moveAsync({ from: full.uri, to: fullDest });
+
+  // Thumbnail (separate manipulation pass — independent quality + size)
+  try {
+    const thumb = await ImageManipulator.manipulateAsync(
+      fullDest,
+      [{ resize: { width: 240 } }],
+      { compress: 0.5, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    await FileSystem.moveAsync({ from: thumb.uri, to: thumbDest });
+  } catch (e) {
+    console.warn('thumbnail generation failed (non-fatal)', e);
+  }
+
+  return fullDest;
 }
 
 export async function deletePhoto(uri: string): Promise<void> {
   try {
-    if (uri && uri.startsWith('file://')) {
-      const info = await FileSystem.getInfoAsync(uri);
-      if (info.exists) await FileSystem.deleteAsync(uri, { idempotent: true });
-    }
+    if (!uri || !uri.startsWith('file://')) return;
+    const thumb = getThumbUri(uri);
+    await Promise.all(
+      [uri, thumb].map(async (u) => {
+        const info = await FileSystem.getInfoAsync(u);
+        if (info.exists) await FileSystem.deleteAsync(u, { idempotent: true });
+      })
+    );
   } catch {
     /* ignore */
   }
 }
 
-/** Reads a file URI and returns a data:image/jpeg;base64 data URI (for PDFs, etc.) */
+/** Reads a file URI and returns a data:image/jpeg;base64 data URI (for PDFs / portable backups). */
 export async function photoToDataUri(uri: string): Promise<string | null> {
   try {
     if (!uri) return null;
